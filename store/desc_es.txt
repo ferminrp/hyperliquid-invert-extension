@@ -1,0 +1,22 @@
+Hyperliquid Invert Pair invierte la cotización de un par en app.hyperliquid.xyz. Si el mercado está listado como WARS/USDC (por ejemplo 0,000574), podés verlo como USDC/WARS (1.742,16): cuántas unidades del activo valen 1 USDC.
+
+No es un producto oficial de Hyperliquid.
+
+Cómo usarla
+1. Abrí un mercado en https://app.hyperliquid.xyz (por ejemplo /trade/WARS/USDC).
+2. En el engranaje de Settings del navbar, buscá la sección «Invertir cotización».
+3. Activá «Invertir WARS/USDC → USDC/WARS» (el toggle es por par).
+4. Con los sub-toggles podés elegir qué partes se invierten: gráfico, order book, trades, y header/título.
+
+Qué se invierte
+- Gráfico: velas, eje de precios, leyenda y volumen.
+- Order book: precios, lados, tamaños, totales, profundidad y spread.
+- Trades: precio, tamaño y color.
+- Header y título de la pestaña: nombre del par, precio y cambio 24h.
+
+Qué no se toca (a propósito)
+El formulario de órdenes queda en la cotización original. Si hacés clic en una fila del book invertido, el formulario recibe el precio nativo (por ejemplo 0,000566), para no colocar una orden con el precio mal interpretado. Las tablas inferiores (Positions, Open Orders, Trade History) tampoco se invierten.
+
+Preferencias
+El estado se guarda en localStorage de la página (qué pares están invertidos y qué partes mostrar). Sobrevive recargas y se sincroniza entre pestañas. No se envía a ningún servidor.
+
