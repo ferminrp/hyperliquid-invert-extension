@@ -7,6 +7,8 @@
 
   const widgets = new Set();
   const resetCallbacks = new Map();
+  // symbolInfo entregados a TradingView → nombres originales, para renombrarlos al togglear.
+  const resolvedSymbols = new Map();
   const chartOn = () => H.isOn('chart');
 
   // USDC/WARS: o'=1/o, c'=1/c, h'=1/l, l'=1/h. El volumen pasa de WARS a USDC (≈ v * precio medio).
@@ -28,11 +30,22 @@
     return name.split(`${p.base}/${p.quote}`).join(`${p.quote}/${p.base}`);
   }
 
+  // TradingView no vuelve a llamar a resolveSymbol tras resetData(): mutamos el objeto que ya tiene.
+  function applySymbolNames(si) {
+    const o = resolvedSymbols.get(si);
+    if (!o) return;
+    const on = chartOn();
+    si.name = on ? swapName(o.name) : o.name;
+    si.description = on ? swapName(o.description) : o.description;
+  }
+
   function wrapDatafeed(df) {
     const resolve = df.resolveSymbol.bind(df);
     df.resolveSymbol = (name, onResolve, onError, ext) =>
-      resolve(name, (si) => {
-        if (chartOn()) si = { ...si, name: swapName(si.name), description: swapName(si.description) };
+      resolve(name, (orig) => {
+        const si = { ...orig };
+        resolvedSymbols.set(si, { name: orig.name, description: orig.description });
+        applySymbolNames(si);
         onResolve(si);
       }, onError, ext);
 
@@ -140,6 +153,7 @@
       try {
         w.onChartReady(() => {
           const chart = w.activeChart();
+          for (const si of resolvedSymbols.keys()) applySymbolNames(si);
           for (const cb of resetCallbacks.values()) { try { cb(); } catch { /* noop */ } }
           chart.resetData();
         });
