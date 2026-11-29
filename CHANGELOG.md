@@ -2,6 +2,13 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es/1.0.0/).
 
+## [1.0.1] - 2026-11-29
+
+### Corregido
+- Gráfico: el nombre del símbolo en la leyenda (`WARS/USDC-@367` ↔ `USDC/WARS-@367`) ahora sigue
+  al toggle en vivo. TradingView no vuelve a llamar a `resolveSymbol` tras `resetData()`, así que
+  se actualiza el `symbolInfo` ya entregado antes de recargar las velas.
+
 ## [1.0.0] - 2026-11-27
 
 ### Añadido
