@@ -131,13 +131,25 @@
   }
   const setIf = (el, prop, v) => { if (el[prop] !== v) el[prop] = v; };
 
+  const isMiss = (v) => !v || (Array.isArray(v) && !v.length);
+  let recheckTimer = 0;
+  function recheck(ms) {
+    if (recheckTimer) return;
+    recheckTimer = setTimeout(() => { recheckTimer = 0; schedule(); }, ms + 20);
+  }
+
   // Cache con TTL para búsquedas caras (XPath sobre todo el documento).
   const cache = {};
   function cached(key, ttl, find) {
     const c = cache[key];
     const now = performance.now();
     const alive = (v) => !v || (Array.isArray(v) ? v.every((e) => e.isConnected) : v.isConnected);
-    if (c && now - c.t < ttl && alive(c.v)) return c.v;
+    if (c && now - c.t < ttl && alive(c.v)) {
+      // Un "no encontrado" cacheado puede tapar algo que acaba de montarse (panel desplegable,
+      // cambio de tab). Si no hay más mutaciones nadie volvería a buscar: reintentamos al vencer.
+      if (isMiss(c.v)) recheck(ttl - (now - c.t));
+      return c.v;
+    }
     const v = find();
     cache[key] = { v, t: now };
     return v;
@@ -656,12 +668,18 @@
     sheet.replaceSync(CSS);
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     const mo = new MutationObserver((muts) => {
+      let relevant = false, mounted = false;
       for (const m of muts) {
         const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
         if (t && t.closest && t.closest('[data-hli-own],[data-hli-settings]')) continue;
-        schedule();
-        return;
+        relevant = true;
+        if (!mounted) for (const n of m.addedNodes) if (n.nodeType === 1) { mounted = true; break; }
+        if (mounted) break;
       }
+      // Si se montó algo nuevo, los "no encontrado" cacheados ya no valen (evita que un panel
+      // recién abierto se vea un rato con valores nativos).
+      if (mounted) for (const k of Object.keys(cache)) if (isMiss(cache[k].v)) delete cache[k];
+      if (relevant) schedule();
     });
     mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
     H.on(() => {
