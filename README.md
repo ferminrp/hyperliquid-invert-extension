@@ -53,6 +53,10 @@ Tres content scripts en el **MAIN world** con `run_at: document_start`:
     precio `1/p`, tamaño en el otro activo y totales recalculados desde el spread.
   - **Click en una fila** del book invertido → se reenvía a la fila nativa, por lo que el
     formulario recibe el **precio original** (ej. `0.000566`).
+  - **Layout mobile/tablet** (menos de ~1024px de ancho): HL usa otros componentes. El header
+    compacto se reescribe como texto; el book de dos columnas (`#mobile-order-book`) y el mini
+    book de la tab Trade no se re-renderizan: se reescribe el texto y se reordenan/espejan las
+    filas nativas con CSS (`order`, `scaleX(-1)`), así el click sigue siendo el nativo.
   - **Settings**: inserta la sección después de "Display" copiando las clases de Hyperliquid.
 
 ### Unidades de tamaño
@@ -78,6 +82,8 @@ invertida muestra `USDC` (nuevo base, `s·p`); si HL muestra `USDC`, la vista mu
   (se corrigen al recargar o cuando HL las redibuja).
 - El selector de agrupación del book muestra el tick nativo convertido (`≈ 3.01`) como referencia;
   la agrupación real la sigue definiendo HL en la cotización original.
+- En el mini book mobile (tab Trade) los botones "Show asks only / bids only" siguen refiriéndose
+  a los lados nativos (muestran el lado opuesto en la vista invertida).
 - Depende de la estructura del DOM de Hyperliquid (`#marketDataContent`, labels en inglés como
   `24h Change`, `Size (X)`, `Time`). Si HL cambia su UI, puede requerir ajustes.
 

@@ -14,6 +14,12 @@
     [data-hli-c="green"]::after { color: var(--color-accent-green); }
     [data-hli-c="red"]::after { color: var(--color-accent-red); }
     [data-hli-hidden] { display: none !important; }
+    [data-hli-bar="green"] { background-color: var(--color-accent-green) !important; }
+    [data-hli-bar="red"] { background-color: var(--color-accent-red) !important; }
+    [data-hli-w] { width: var(--hli-w) !important; left: var(--hli-l, auto) !important; }
+    [data-hli-ord] { order: var(--hli-ord) !important; }
+    [data-hli-mirror] { transform: scaleX(-1); }
+    [data-hli-unmirror]::after { display: inline-block; transform: scaleX(-1); }
     [data-hli-settings] .hli-sw { position: relative; width: 30px; height: 16px; border-radius: 16px; cursor: pointer; flex-shrink: 0; transition: background-color .15s; }
     [data-hli-settings] .hli-sw > div { position: absolute; top: 2px; width: 12px; height: 12px; border-radius: 50%; transition: left .15s; }
     [data-hli-settings] .hli-sw[aria-checked="true"] { background: rgb(80,210,193); }
@@ -54,6 +60,39 @@
   // Lo que no se marca en una pasada se restaura (filas que desaparecieron, partes apagadas).
   let seen = new Set();
   const mark = (el, text, color) => { if (el) { setText(el, text, color); seen.add(el); } };
+
+  // Atributos y variables CSS propios sobre nodos de React (barras, orden, espejado). React no
+  // los pisa porque no los conoce; igual que el texto, lo que no se marca en una pasada se limpia.
+  const flags = new Map();
+  let seenFlags = new Map();
+  const FLAG_VARS = { 'data-hli-w': ['--hli-w', '--hli-l'], 'data-hli-ord': ['--hli-ord'] };
+
+  function flag(el, attr, value, vars) {
+    if (!el) return;
+    value = value == null ? '' : String(value);
+    if (el.getAttribute(attr) !== value) el.setAttribute(attr, value);
+    for (const [k, v] of Object.entries(vars || {})) {
+      if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v);
+    }
+    for (const m of [flags, seenFlags]) {
+      let set = m.get(el);
+      if (!set) m.set(el, set = new Set());
+      set.add(attr);
+    }
+  }
+
+  function clearFlags() {
+    for (const [el, attrs] of flags) {
+      const keep = seenFlags.get(el);
+      for (const a of attrs) {
+        if (keep && keep.has(a)) continue;
+        el.removeAttribute(a);
+        for (const v of FLAG_VARS[a] || []) el.style.removeProperty(v);
+        attrs.delete(a);
+      }
+      if (!attrs.size) flags.delete(el);
+    }
+  }
 
   // ---------- Helpers DOM ----------
   function xpathAll(expr, root) {
@@ -107,6 +146,25 @@
   // ---------- Header (precio, 24h change, nombre del par) ----------
   const PRICE_LABELS = new Set(['Price', 'Mark', 'Oracle']);
 
+  // "+0.000003 / +0.52%" → variación del precio invertido. Se calcula desde el porcentaje: el
+  // delta absoluto nativo viene redondeado a 1 cifra significativa y arrastra mucho error.
+  function invChange(text, price) {
+    const [abs, pctTxt] = text.split('/');
+    const pct = parseNum(pctTxt) / 100;
+    const d = parseNum(abs);
+    const prev = isFinite(pct) && pct > -1 ? price / (1 + pct) : price - d;
+    if (!(prev > 0)) return null;
+    const nowInv = 1 / price, prevInv = 1 / prev;
+    const diff = nowInv - prevInv;
+    const sign = diff >= 0 ? '+' : '-';
+    return {
+      txt: `${sign}${fmtNum(Math.abs(diff), decimalsFor(nowInv))} / ${sign}${Math.abs((nowInv / prevInv - 1) * 100).toFixed(2)}%`,
+      color: diff >= 0 ? 'green' : 'red',
+    };
+  }
+
+  const CHANGE_RE = /^[+-]?\s*[\d.,]+\s*\/\s*[+-]?\s*[\d.,]+\s*%$/;
+
   function applyHeader(pair) {
     const bar = cached('headerBar', 2000, () => {
       const lbl = byText('24h Change')[0];
@@ -129,17 +187,52 @@
       const chg = cells.find((c) => c.label === '24h Change');
       if (chg && chg.value && price > 0) {
         const el = leaf(chg.value);
-        const d = parseNum(el.textContent.split('/')[0]);
-        const prev = price - d;
-        if (prev > 0) {
-          const nowInv = 1 / price, prevInv = 1 / prev;
-          const diff = nowInv - prevInv;
-          const pct = (nowInv / prevInv - 1) * 100;
-          const sign = diff >= 0 ? '+' : '-';
-          const txt = `${sign}${fmtNum(Math.abs(diff), decimalsFor(nowInv))} / ${sign}${Math.abs(pct).toFixed(2)}%`;
-          mark(el, txt, diff >= 0 ? 'green' : 'red');
+        const c = invChange(el.textContent, price);
+        if (c) mark(el, c.txt, c.color);
+      }
+    }
+
+    // Layout mobile/tablet (< 1024px): el header es compacto, sin la grilla de "24h Change".
+    // Precio grande con la variación debajo, y stats (Price/Mark/Oracle) en un panel desplegable.
+    const changes = cached('mobileChange', 1500, () => {
+      const out = []; // pares [variación, precio]
+      const expr = './/span[contains(text(),"/") or (span and contains(.,"/") and contains(.,"%"))]';
+      for (const el of xpathAll(expr)) {
+        if (!CHANGE_RE.test(el.textContent.trim())) continue;
+        if ((bar && bar.contains(el)) || el.closest('[data-hli-own],[data-hli-settings]')) continue;
+        // El precio es el hermano anterior de alguno de los contenedores de la variación.
+        let box = el, priceEl = null;
+        for (let i = 0; i < 4 && box && !priceEl; i++, box = box.parentElement) {
+          const prev = box.previousElementSibling;
+          if (prev && parseNum(prev.textContent) > 0) priceEl = textEl(prev);
+        }
+        if (priceEl) out.push(el, priceEl);
+      }
+      return out;
+    });
+    for (let i = 0; i < changes.length; i += 2) {
+      const p = parseNum(changes[i + 1].textContent);
+      if (!(p > 0)) continue;
+      mark(changes[i + 1], fmtPrice(1 / p));
+      const c = invChange(changes[i].textContent, p);
+      if (c) mark(changes[i], c.txt, c.color);
+    }
+    const stats = cached('mobileStats', 1500, () => {
+      const out = [];
+      for (const label of PRICE_LABELS) {
+        for (const lbl of byText(label)) {
+          const cell = lbl.closest('[style*="grid-template-rows"]');
+          if (!cell || cell.children.length !== 2 || !cell.children[0].contains(lbl)) continue;
+          if (bar && bar.contains(cell)) continue;
+          out.push(cell.children[1]);
         }
       }
+      return out;
+    });
+    for (const value of stats) {
+      const el = textEl(value);
+      const p = parseNum(el && el.textContent);
+      if (p > 0) mark(el, fmtPrice(1 / p));
     }
 
     // Nombre del par (selector del header, listas de mercados).
@@ -269,11 +362,7 @@
       // Selectores de agrupación y unidad del header del book.
       const header = panel.children[0];
       if (header && header.children.length >= 2) {
-        const tickEl = textEl(header.children[0]);
-        const tick = parseNum(tickEl && tickEl.textContent);
-        const mid = (Math.max(...nBids) + Math.min(...nAsks)) / 2;
-        const invTick = tick / (mid * mid);
-        if (tick > 0 && mid > 0) mark(tickEl, `≈ ${fmtNum(invTick, decimalsFor(invTick, 3))}`);
+        markTick(textEl(header.children[0]), (Math.max(...nBids) + Math.min(...nAsks)) / 2);
         mark(textEl(header.children[1]), u.outUnit);
       }
     }
@@ -320,6 +409,124 @@
     });
     bookRows = rows;
     native.setAttribute('data-hli-hidden', '');
+  }
+
+  // Selectores de agrupación (tick) y unidad: [tick ⌄] ... [unidad ⌄].
+  function markTick(tickEl, mid) {
+    const tick = parseNum(tickEl && tickEl.textContent);
+    if (!(tick > 0) || !(mid > 0)) return;
+    const invTick = tick / (mid * mid);
+    mark(tickEl, `≈ ${fmtNum(invTick, decimalsFor(invTick, 3))}`);
+  }
+
+  // ---------- Order book mobile/tablet (< 1024px, tab "Order Book") ----------
+  // Dos columnas: bids [total | precio] a la izquierda y asks [precio | total] a la derecha, sólo
+  // con totales acumulados. No se re-renderiza: se reescribe el texto y, por CSS, se intercambian
+  // las columnas y se espeja cada fila para que los bids invertidos (asks nativos) queden a la
+  // izquierda con la barra creciendo desde el centro. El click sigue
+  // siendo el nativo, así que el formulario recibe el precio original.
+  function applyMobileBook(pair) {
+    const mob = document.getElementById('mobile-order-book');
+    const grid = mob && mob.children[0];
+    if (!grid || grid.children.length !== 2) return;
+    const panel = mob.parentElement;
+    const u = unitInfo(relabelSizeHeaders(panel, pair) || pair.base, pair);
+
+    const sides = [...grid.children].map((col) => {
+      let prevT = 0;
+      return [...col.children].map((row) => {
+        const cells = [...row.querySelectorAll('.monospaced')];
+        const priceEl = cells.find((c) => colorOf(c));
+        const totalEl = cells.find((c) => c !== priceEl);
+        const p = parseNum(priceEl && priceEl.textContent);
+        const t = parseNum(totalEl && totalEl.textContent);
+        const ok = p > 0 && isFinite(t);
+        const S = ok ? u.conv(Math.max(0, t - prevT), p) : 0;
+        if (ok) prevT = t;
+        return { row, priceEl, totalEl, p, ok, S, color: colorOf(priceEl) };
+      });
+    });
+    let maxT = 1e-18;
+    for (const rows of sides) {
+      let acc = 0;
+      for (const r of rows) { acc += r.S; r.T = acc; }
+      maxT = Math.max(maxT, acc);
+    }
+
+    sides.forEach((rows, ci) => {
+      flag(grid.children[ci], 'data-hli-ord', '', { '--hli-ord': String(1 - ci) });
+      for (const r of rows) {
+        if (!r.ok) continue;
+        const c = swap(r.color);
+        mark(r.priceEl, fmtPrice(1 / r.p), c);
+        mark(r.totalEl, fmtSize(r.T));
+        // La fila se espeja entera (celdas y barra); el texto se des-espeja en su ::after, así
+        // la alineación también queda espejada.
+        flag(r.row, 'data-hli-mirror', '');
+        flag(r.priceEl, 'data-hli-unmirror', '');
+        flag(r.totalEl, 'data-hli-unmirror', '');
+        for (const ch of r.row.children) {
+          if (ch.style.position === 'absolute') {
+            const w = (r.T / maxT) * 100;
+            // La barra de los bids nativos está anclada a la derecha con `left`.
+            flag(ch, 'data-hli-w', '', { '--hli-w': `${w.toFixed(3)}%`, '--hli-l': ch.style.left ? `${(100 - w).toFixed(3)}%` : 'auto' });
+            flag(ch, 'data-hli-bar', c);
+          }
+        }
+      }
+    });
+
+    const header = panel.children[0];
+    const best = sides.map((rows) => rows.find((r) => r.ok));
+    if (header && header.children.length >= 2 && best[0] && best[1]) {
+      markTick(textEl(header.children[0]), (best[0].p + best[1].p) / 2);
+      mark(textEl(header.children[1]), u.outUnit);
+    }
+  }
+
+  // ---------- Mini order book mobile (tab "Trade", al lado del formulario) ----------
+  // Columna única: asks, precio medio, bids y un footer con el tick. Se invierte el orden visual
+  // con `order` (sin tocar el footer) y se intercambian los colores.
+  function applyMiniBook(pair) {
+    const panel = cached('miniBook', 1500, () => {
+      for (const el of xpathAll('.//*[starts-with(normalize-space(text()),"Size (")]')) {
+        const grid = el.parentElement;
+        if (!grid || grid.children.length !== 2 || grid.children[1] !== el) continue;
+        if ((grid.children[0].textContent || '').trim() !== 'Price') continue;
+        const p = grid.parentElement && grid.parentElement.parentElement;
+        if (p && p.children.length === 2 && !p.closest('[data-hli-own]')) return p;
+      }
+      return null;
+    });
+    const list = panel && panel.children[1];
+    if (!list) return;
+    const u = unitInfo(relabelSizeHeaders(panel.children[0], pair) || pair.base, pair);
+    const kids = [...list.children];
+    const prices = [];
+    kids.forEach((row, idx) => {
+      const cells = row.querySelectorAll('.monospaced');
+      if (cells.length === 2) {
+        const p = parseNum(cells[0].textContent);
+        const s = parseNum(cells[1].textContent);
+        if (!(p > 0)) return;
+        const c = swap(colorOf(cells[0]));
+        prices.push(p);
+        mark(cells[0], fmtPrice(1 / p), c);
+        if (isFinite(s)) mark(cells[1], fmtSize(u.conv(s, p)));
+        const bar = row.firstElementChild;
+        if (bar && bar.style.position === 'absolute') flag(bar, 'data-hli-bar', c);
+      } else if (cells.length === 1 && !row.querySelector('button')) {
+        // Precio medio ("$0.000582"): sin "$", ya no está expresado en dólares.
+        const el = textEl(cells[0]);
+        const p = parseNum(el && el.textContent);
+        if (!(p > 0)) return;
+        mark(el, fmtPrice(1 / p), swap(colorOf(cells[0])));
+      } else {
+        if (prices.length) markTick(textEl(row), prices.reduce((a, b) => a + b, 0) / prices.length);
+        return; // footer: queda último
+      }
+      flag(row, 'data-hli-ord', '', { '--hli-ord': String(-idx - 1) });
+    });
   }
 
   // ---------- Trades ----------
@@ -423,13 +630,17 @@
   function applyAll() {
     const pair = H.currentPair();
     seen = new Set();
+    seenFlags = new Map();
     try { applySettings(pair); } catch (e) { console.error('[HLI] settings', e); }
     try { if (pair && H.isOn('header')) applyHeader(pair); } catch (e) { console.error('[HLI] header', e); }
     try { applyBook(pair, H.isOn('book')); } catch (e) { console.error('[HLI] book', e); }
+    try { if (pair && H.isOn('book')) applyMobileBook(pair); } catch (e) { console.error('[HLI] mobile book', e); }
+    try { if (pair && H.isOn('book')) applyMiniBook(pair); } catch (e) { console.error('[HLI] mini book', e); }
     try { if (pair && H.isOn('trades')) applyTrades(pair); } catch (e) { console.error('[HLI] trades', e); }
     try { if (pair && H.isOn('chart')) applyChartLegend(pair); } catch (e) { console.error('[HLI] legend', e); }
     try { applyTitle(pair, pair && H.isOn('header')); } catch (e) { console.error('[HLI] title', e); }
     for (const el of [...touched]) if (!seen.has(el)) clearText(el);
+    clearFlags();
   }
 
   let scheduled = false;
