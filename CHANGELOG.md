@@ -2,6 +2,18 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es/1.0.0/).
 
+## [1.0.2] - 2026-11-30
+
+### Corregido
+- Layout mobile/tablet de Hyperliquid (ventanas de menos de ~1024px), que usa otros componentes
+  y quedaba sin invertir:
+  - Header compacto: precio grande y variación 24h, más el stat `Price` del panel desplegable.
+  - Order book de dos columnas (tab **Order Book**): precios, totales acumulados, lados, barras
+    de profundidad, tick y unidad.
+  - Mini order book de la tab **Trade**: precios, tamaños, lados, precio medio y tick.
+- 24h Change: se calcula desde el porcentaje nativo en vez del delta absoluto, que HL muestra
+  redondeado (`+0.000003`) y daba variaciones invertidas erróneas (ej. -0.34% en vez de -0.52%).
+
 ## [1.0.1] - 2026-11-29
 
 ### Corregido
